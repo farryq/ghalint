@@ -7,7 +7,7 @@ function pad(str: string, width: number): string {
 export function formatTable(report: GhaReport): string {
   const lines: string[] = [];
   lines.push("");
-  lines.push("  ghalint — GitHub Actions Security & Supply-Chain Auditor");
+  lines.push("  ghalint v0.2.0 — GitHub Actions Security & Supply-Chain Auditor");
   lines.push("");
   lines.push(
     `  Workflows: ${report.scannedFiles} · Findings: ${report.totalFindings} (Critical: ${report.bySeverity.critical}, High: ${report.bySeverity.high}, Medium: ${report.bySeverity.medium})`
@@ -60,6 +60,38 @@ export function formatMarkdown(report: GhaReport): string {
     );
   }
   return lines.join("\n");
+}
+
+export function formatSarif(report: GhaReport): string {
+  const sarif = {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "ghalint",
+            version: "0.2.0",
+            informationUri: "https://github.com/farryq/ghalint",
+          },
+        },
+        results: report.findings.map((f) => ({
+          ruleId: f.rule,
+          level: f.severity === "critical" ? "error" : f.severity === "high" ? "warning" : "note",
+          message: { text: `${f.message} Fix: ${f.fix}` },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: f.file },
+                region: { startLine: f.line },
+              },
+            },
+          ],
+        })),
+      },
+    ],
+  };
+  return JSON.stringify(sarif, null, 2);
 }
 
 function esc(s: string): string {

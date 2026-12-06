@@ -6,6 +6,7 @@ export {
   type Severity,
   type GhaFinding,
   type GhaReport,
+  type GhaLintOptions,
 } from "./auditor.js";
 
-export { formatTable, formatMarkdown, formatHtml } from "./reporter.js";
+export { formatTable, formatMarkdown, formatHtml, formatSarif } from "./reporter.js";

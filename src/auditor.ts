@@ -19,6 +19,10 @@ export interface GhaReport {
   findings: GhaFinding[];
 }
 
+export interface GhaLintOptions {
+  ignoreRules?: string[];
+}
+
 const UNTRUSTED_EXPRESSIONS = [
   /github\.event\.issue\.title/,
   /github\.event\.issue\.body/,
@@ -32,17 +36,56 @@ const UNTRUSTED_EXPRESSIONS = [
 
 const FIRST_PARTY_OWNERS = new Set(["actions", "github"]);
 
-export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.yml"): GhaFinding[] {
-  const findings: GhaFinding[] = [];
+function parseDisabledRules(commentLine: string): Set<string> | null {
+  const m = commentLine.match(/ghalint-disable(?:-next-line|-line)?(?:\s+([A-Z0-9,\s_-]+))?/i);
+  if (!m) return null;
+  if (!m[1] || !m[1].trim()) return new Set(["*"]);
+  return new Set(
+    m[1]
+      .split(/[,\s]+/)
+      .map((r) => r.trim().toUpperCase())
+      .filter(Boolean)
+  );
+}
+
+export function lintWorkflow(
+  content: string,
+  fileLabel = ".github/workflows/ci.yml",
+  options: GhaLintOptions = {}
+): GhaFinding[] {
+  const rawFindings: GhaFinding[] = [];
   const lines = content.split(/\r?\n/);
+  const ignoredSet = new Set((options.ignoreRules ?? []).map((r) => r.toUpperCase()));
 
   const hasPrTarget = /\bpull_request_target\b/.test(content);
   const hasPr = /\bpull_request(?:_target)?\b/.test(content);
+  const hasWorkflowRun = /\bworkflow_run\b/.test(content);
   const hasPermissions = /^\s*permissions\s*:/m.test(content);
   const hasTimeout = /^\s*timeout-minutes\s*:/m.test(content);
 
+  // Track inline suppressions per line number
+  const suppressedAtLine = new Map<number, Set<string>>();
+  lines.forEach((raw, idx) => {
+    const lineNo = idx + 1;
+    if (/ghalint-disable-next-line/i.test(raw)) {
+      const rules = parseDisabledRules(raw);
+      if (rules) suppressedAtLine.set(lineNo + 1, rules);
+    } else if (/ghalint-disable-line/i.test(raw)) {
+      const rules = parseDisabledRules(raw);
+      if (rules) suppressedAtLine.set(lineNo, rules);
+    }
+  });
+
+  const push = (f: GhaFinding) => {
+    const ruleUpper = f.rule.toUpperCase();
+    if (ignoredSet.has(ruleUpper)) return;
+    const lineSup = suppressedAtLine.get(f.line);
+    if (lineSup && (lineSup.has("*") || lineSup.has(ruleUpper))) return;
+    rawFindings.push(f);
+  };
+
   if (!hasPermissions) {
-    findings.push({
+    push({
       file: fileLabel,
       line: 1,
       rule: "GHA003-MISSING-PERMISSIONS",
@@ -53,7 +96,7 @@ export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.
   }
 
   if (!hasTimeout) {
-    findings.push({
+    push({
       file: fileLabel,
       line: 1,
       rule: "GHA006-NO-TIMEOUT",
@@ -77,9 +120,8 @@ export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.
       inRunBlock = false;
     }
 
-    // Check write-all permissions
     if (/^permissions\s*:\s*write-all\b/i.test(trimmed)) {
-      findings.push({
+      push({
         file: fileLabel,
         line: lineNo,
         rule: "GHA003-WRITE-ALL-PERMS",
@@ -89,12 +131,11 @@ export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.
       });
     }
 
-    // Check pwn-request: pull_request_target + checkout of PR head
     if (
       hasPrTarget &&
       /ref\s*:\s*\$\{\{\s*github\.event\.pull_request\.head\.(?:sha|ref)\s*\}\}/.test(trimmed)
     ) {
-      findings.push({
+      push({
         file: fileLabel,
         line: lineNo,
         rule: "GHA001-PR-TARGET-CHECKOUT",
@@ -104,9 +145,8 @@ export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.
       });
     }
 
-    // Check self-hosted runner on PR
     if (hasPr && /^runs-on\s*:.*self-hosted/i.test(trimmed)) {
-      findings.push({
+      push({
         file: fileLabel,
         line: lineNo,
         rule: "GHA007-SELF-HOSTED-PR",
@@ -116,14 +156,50 @@ export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.
       });
     }
 
-    // Check unpinned third-party action
+    if (hasWorkflowRun && /uses\s*:\s*actions\/download-artifact@/i.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "GHA008-ARTIFACT-POISONING",
+        severity: "high",
+        message: "Downloading untrusted artifacts in a privileged workflow_run trigger risks artifact poisoning.",
+        fix: "Validate/parse downloaded artifacts as pure data in an isolated directory; never execute them.",
+      });
+    }
+
+    if (/^secrets\s*:\s*inherit\b/i.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "GHA011-BROAD-SECRET-PASS",
+        severity: "high",
+        message: "secrets: inherit forwards every repository/org secret to the called reusable workflow.",
+        fix: "Pass only the specific secrets required by the reusable workflow.",
+      });
+    }
+
+    const containerImgMatch = trimmed.match(/^(?:container|image)\s*:\s*["']?([^\s"'#]+)["']?/);
+    if (containerImgMatch && !trimmed.startsWith("uses:")) {
+      const img = containerImgMatch[1];
+      if (img && img !== "{" && (img.endsWith(":latest") || (!img.includes(":") && !img.includes("@sha256:") && img.includes("/")))) {
+        push({
+          file: fileLabel,
+          line: lineNo,
+          rule: "GHA009-UNPINNED-CONTAINER",
+          severity: "medium",
+          message: `Job container image "${img}" is unpinned.`,
+          fix: "Pin an explicit version tag or @sha256 digest.",
+        });
+      }
+    }
+
     const usesMatch = trimmed.match(/^(?:-\s*)?uses\s*:\s*([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/[^@]+)?@([^\s#]+)/);
     if (usesMatch) {
       const owner = usesMatch[1].toLowerCase();
       const ref = usesMatch[3];
       const isSha = /^[0-9a-f]{40}$/i.test(ref);
       if (!isSha && !FIRST_PARTY_OWNERS.has(owner)) {
-        findings.push({
+        push({
           file: fileLabel,
           line: lineNo,
           rule: "GHA004-UNPINNED-ACTION",
@@ -134,7 +210,6 @@ export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.
       }
     }
 
-    // Detect run: block start or single-line run:
     const isRunLine = /^(?:-\s*)?run\s*:/.test(trimmed);
     if (isRunLine && /[|>][-+]?\s*$/.test(trimmed)) {
       inRunBlock = true;
@@ -144,20 +219,31 @@ export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.
     if (isRunLine || inRunBlock) {
       for (const expr of UNTRUSTED_EXPRESSIONS) {
         if (/\$\{\{[^}]*\}\}/.test(trimmed) && expr.test(trimmed)) {
-          findings.push({
-            file: fileLabel,
-            line: lineNo,
-            rule: "GHA002-SCRIPT-INJECTION",
-            severity: "critical",
-            message: "Untrusted GitHub event expression interpolated directly into a shell command.",
-            fix: "Bind the expression to a step env: variable and quote \"$VAR\" in shell.",
-          });
+          if (/>>\s*["']?\$?\{?GITHUB_(?:ENV|PATH)\}?"?/.test(trimmed)) {
+            push({
+              file: fileLabel,
+              line: lineNo,
+              rule: "GHA010-ENV-INJECTION",
+              severity: "critical",
+              message: "Writing untrusted event data into GITHUB_ENV or GITHUB_PATH enables arbitrary code execution.",
+              fix: "Sanitize untrusted input or pass it as a step output without writing raw newlines to GITHUB_ENV/GITHUB_PATH.",
+            });
+          } else {
+            push({
+              file: fileLabel,
+              line: lineNo,
+              rule: "GHA002-SCRIPT-INJECTION",
+              severity: "critical",
+              message: "Untrusted GitHub event expression interpolated directly into a shell command.",
+              fix: "Bind the expression to a step env: variable and quote \"$VAR\" in shell.",
+            });
+          }
           break;
         }
       }
 
       if (/(?:echo|printf)\s+.*\$\{\{\s*secrets\./i.test(trimmed)) {
-        findings.push({
+        push({
           file: fileLabel,
           line: lineNo,
           rule: "GHA005-SECRET-IN-ECHO",
@@ -166,10 +252,21 @@ export function lintWorkflow(content: string, fileLabel = ".github/workflows/ci.
           fix: "Pass secrets via env: variables and never echo them.",
         });
       }
+
+      if (/(?:curl|wget)[^|]*\|\s*(?:sh|bash|zsh)\b/i.test(trimmed)) {
+        push({
+          file: fileLabel,
+          line: lineNo,
+          rule: "GHA012-CURL-PIPE-SH",
+          severity: "high",
+          message: "Piping remote curl/wget output directly into a shell is a supply-chain risk.",
+          fix: "Download the installer, verify its SHA-256 checksum, then execute.",
+        });
+      }
     }
   });
 
-  return findings;
+  return rawFindings;
 }
 
 export function buildReport(findings: GhaFinding[], scannedFiles: number): GhaReport {
@@ -187,7 +284,7 @@ export function buildReport(findings: GhaFinding[], scannedFiles: number): GhaRe
   };
 }
 
-export function auditPath(targetPath: string): GhaReport {
+export function auditPath(targetPath: string, options: GhaLintOptions = {}): GhaReport {
   const abs = path.resolve(targetPath);
   const stat = fs.statSync(abs);
   const files: string[] = [];
@@ -208,7 +305,7 @@ export function auditPath(targetPath: string): GhaReport {
   const findings: GhaFinding[] = [];
   for (const fp of files.sort()) {
     const rel = path.relative(baseDir, fp) || path.basename(fp);
-    findings.push(...lintWorkflow(fs.readFileSync(fp, "utf8"), rel));
+    findings.push(...lintWorkflow(fs.readFileSync(fp, "utf8"), rel, options));
   }
   return buildReport(findings, files.length);
 }
@@ -221,6 +318,7 @@ permissions: write-all
 jobs:
   review:
     runs-on: self-hosted
+    container: node:latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -228,6 +326,8 @@ jobs:
       - uses: thirdparty/ai-reviewer@main
       - name: Greet
         run: echo "PR: \${{ github.event.pull_request.title }}"
+      - name: Install tool
+        run: curl -fsSL https://example.com/install.sh | bash
 `;
   const findings = lintWorkflow(demoYaml, ".github/workflows/pr-review.yml");
   return buildReport(findings, 1);
