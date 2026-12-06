@@ -1,0 +1,49 @@
+{
+  "name": "@farryq/ghalint",
+  "version": "0.1.0",
+  "description": "Zero-dependency local GitHub Actions workflow security & supply-chain auditor (pwn-requests, script injection, unpinned actions, permissions).",
+  "type": "module",
+  "license": "MIT",
+  "author": "farryq",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/farryq/ghalint.git"
+  },
+  "homepage": "https://github.com/farryq/ghalint#readme",
+  "bugs": {
+    "url": "https://github.com/farryq/ghalint/issues"
+  },
+  "keywords": [
+    "github-actions",
+    "security",
+    "devsecops",
+    "supply-chain",
+    "workflow",
+    "linter",
+    "cli"
+  ],
+  "bin": {
+    "ghalint": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.4"
+  }
+}

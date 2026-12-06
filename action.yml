@@ -1,0 +1,31 @@
+name: "ghalint — GitHub Actions Security Gate"
+description: "Audit .github/workflows YAML files for pwn-requests, script injection, unpinned actions, and excessive permissions."
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  path:
+    description: "Workflow file or directory to audit"
+    required: false
+    default: ".github/workflows"
+  fail-on-high:
+    description: "Fail the workflow if any critical or high finding is detected"
+    required: false
+    default: "true"
+  format:
+    description: "Output format (table, markdown, json)"
+    required: false
+    default: "markdown"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run ghalint
+      shell: bash
+      run: |
+        FLAGS="--format ${{ inputs.format }}"
+        if [ "${{ inputs.fail-on-high }}" = "true" ]; then
+          FLAGS="$FLAGS --fail-on-high"
+        fi
+        npx --yes @farryq/ghalint@0.1.0 "${{ inputs.path }}" $FLAGS
