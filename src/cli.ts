@@ -1,23 +1,28 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import path from "node:path";
 import { auditPath, buildDemoReport } from "./auditor.js";
+import { filterReportWithBaseline, loadBaseline, loadConfig, saveBaseline } from "./baseline.js";
 import { formatHtml, formatMarkdown, formatSarif, formatTable } from "./reporter.js";
 
 function printHelp(): void {
   console.log(`
-ghalint v0.2.0 — Zero-dependency GitHub Actions workflow security auditor
+ghalint v0.3.0 — Zero-dependency GitHub Actions workflow security auditor
 
 Usage:
   ghalint [path] [options]
 
 Options:
-  --format <fmt>        Output format: table | json | markdown | html | sarif (default: table)
-  --out <file>          Write report to file
-  --ignore-rule <list>  Comma-separated rule IDs to ignore
-  --fail-on-high        Exit with code 1 if any critical or high finding is detected
-  --fail-on-any         Exit with code 1 if any finding is detected
-  --demo                Run a zero-config synthetic demo
-  -h, --help            Show help
+  --format <fmt>          Output format: table | json | markdown | html | sarif (default: table)
+  --out <file>            Write report to file
+  --config <file>         Path to .ghalintrc.json config file
+  --save-baseline <file>  Save current findings as a baseline JSON file
+  --baseline <file>       Only report new findings not present in baseline JSON
+  --ignore-rule <list>    Comma-separated rule IDs to ignore
+  --fail-on-high          Exit with code 1 if any critical or high finding is detected
+  --fail-on-any           Exit with code 1 if any finding is detected
+  --demo                  Run a zero-config synthetic demo
+  -h, --help              Show help
 `);
 }
 
@@ -31,6 +36,9 @@ function main(): void {
   let target = ".";
   let format: "table" | "json" | "markdown" | "html" | "sarif" = "table";
   let outFile: string | undefined;
+  let configPath: string | undefined;
+  let saveBaselinePath: string | undefined;
+  let baselinePath: string | undefined;
   let failOnHigh = false;
   let failOnAny = false;
   let demo = false;
@@ -41,6 +49,9 @@ function main(): void {
     if (a === "--fail-on-high") failOnHigh = true;
     else if (a === "--fail-on-any") failOnAny = true;
     else if (a === "--demo") demo = true;
+    else if (a === "--config" && args[i + 1]) configPath = args[++i];
+    else if (a === "--save-baseline" && args[i + 1]) saveBaselinePath = args[++i];
+    else if (a === "--baseline" && args[i + 1]) baselinePath = args[++i];
     else if (a === "--ignore-rule" && args[i + 1]) {
       for (const r of args[++i].split(",")) {
         if (r.trim()) ignoreRules.push(r.trim());
@@ -50,14 +61,29 @@ function main(): void {
       if (f === "table" || f === "json" || f === "markdown" || f === "html" || f === "sarif") {
         format = f;
       }
-    } else if (a === "--out" && args[i + 1]) {
-      outFile = args[++i];
-    } else if (!a.startsWith("-")) {
-      target = a;
-    }
+    } else if (a === "--out" && args[i + 1]) outFile = args[++i];
+    else if (!a.startsWith("-")) target = a;
   }
 
-  const report = demo ? buildDemoReport() : auditPath(target, { ignoreRules });
+  let report = demo ? buildDemoReport() : (() => {
+    const baseDir = fs.statSync(path.resolve(target)).isDirectory()
+      ? path.resolve(target)
+      : path.dirname(path.resolve(target));
+    const cfg = loadConfig(baseDir, configPath);
+    if (cfg.failOnHigh) failOnHigh = true;
+    if (!baselinePath && cfg.baseline) baselinePath = cfg.baseline;
+    return auditPath(target, { ignoreRules: [...(cfg.ignoreRules ?? []), ...ignoreRules] });
+  })();
+
+  if (!demo && saveBaselinePath) {
+    const saved = saveBaseline(saveBaselinePath, report.findings);
+    console.log(`Saved baseline with ${saved.count} finding(s) to ${saveBaselinePath}`);
+  }
+
+  if (!demo && baselinePath && fs.existsSync(baselinePath)) {
+    report = filterReportWithBaseline(report, loadBaseline(baselinePath)).report;
+  }
+
   const rendered =
     format === "json"
       ? JSON.stringify(report, null, 2)
