@@ -1,6 +1,6 @@
 {
   "name": "@farryq/ghalint",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Zero-dependency local GitHub Actions workflow security & supply-chain auditor (pwn-requests, script injection, unpinned actions, permissions).",
   "type": "module",
   "license": "MIT",

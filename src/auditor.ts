@@ -263,6 +263,39 @@ export function lintWorkflow(
           fix: "Download the installer, verify its SHA-256 checksum, then execute.",
         });
       }
+
+      if (/::(?:set-output|save-state)\b/.test(trimmed)) {
+        push({
+          file: fileLabel,
+          line: lineNo,
+          rule: "GHA015-DEPRECATED-SETOUTPUT",
+          severity: "medium",
+          message: "Deprecated ::set-output / ::save-state command is disabled on modern GitHub runners.",
+          fix: "Write outputs to $GITHUB_OUTPUT or $GITHUB_STATE instead.",
+        });
+      }
+    }
+
+    if (/uses\s*:\s*[^@\s]+\/\.github\/workflows\/[^@\s]+@(?:main|master|v\d[\w.-]*)\b/i.test(trimmed)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "GHA013-UNPINNED-REUSABLE-WF",
+        severity: "high",
+        message: "Reusable workflow is referenced by a mutable branch/tag instead of a commit SHA.",
+        fix: "Pin the reusable workflow call to a full 40-char commit SHA.",
+      });
+    }
+
+    if (/actions\/checkout@/i.test(trimmed) && !/persist-credentials\s*:\s*false/i.test(content)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "GHA014-PERSIST-CREDENTIALS",
+        severity: "medium",
+        message: "actions/checkout persists GITHUB_TOKEN in .git/config by default.",
+        fix: "Set `with: { persist-credentials: false }` unless subsequent steps push to git.",
+      });
     }
   });
 
