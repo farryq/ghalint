@@ -178,6 +178,28 @@ export function lintWorkflow(
       });
     }
 
+    if (/^runs-on\s*:\s*.*self-hosted/i.test(trimmed) && /\bpull_request(?:_target)?\b/.test(content)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "GHA016-SELF-HOSTED-PR-RUNNER",
+        severity: "high",
+        message: "Self-hosted runner triggered on pull_request risks executing untrusted fork code on internal infrastructure.",
+        fix: "Use GitHub-hosted ephemeral runners for pull_request workflows or require maintainer approval.",
+      });
+    }
+
+    if (/uses\s*:\s*actions\/checkout@/.test(trimmed) && /\bcontents\s*:\s*write\b/.test(content) && !/persist-credentials\s*:\s*false/.test(content)) {
+      push({
+        file: fileLabel,
+        line: lineNo,
+        rule: "GHA017-PERSIST-CREDENTIALS-WRITE",
+        severity: "medium",
+        message: "actions/checkout persists write-scoped GITHUB_TOKEN in .git/config unless persist-credentials: false is set.",
+        fix: "Set with: { persist-credentials: false } on actions/checkout when contents: write is enabled.",
+      });
+    }
+
     const containerImgMatch = trimmed.match(/^(?:container|image)\s*:\s*["']?([^\s"'#]+)["']?/);
     if (containerImgMatch && !trimmed.startsWith("uses:")) {
       const img = containerImgMatch[1];
