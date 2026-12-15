@@ -24,3 +24,12 @@ npx @farryq/ghalint .github/workflows --format sarif --out ghalint.sarif
 ## License
 
 MIT © [farryq](https://github.com/farryq)
+
+
+## v0.6.0 Auto-Harden GitHub Actions Workflows (`--harden`)
+
+Inject least-privilege `permissions: { contents: read }` and `concurrency: { cancel-in-progress: true }` into any workflow YAML:
+
+```bash
+npx @farryq/ghalint --harden .github/workflows/ci.yml --out .github/workflows/ci.yml
+```

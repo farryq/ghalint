@@ -3,6 +3,8 @@ export {
   auditPath,
   buildReport,
   buildDemoReport,
+  hardenWorkflowYaml,
+  type HardenWorkflowResult,
   type Severity,
   type GhaFinding,
   type GhaReport,

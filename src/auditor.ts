@@ -365,6 +365,44 @@ export function auditPath(targetPath: string, options: GhaLintOptions = {}): Gha
   return buildReport(findings, files.length);
 }
 
+export interface HardenWorkflowResult {
+  hardened: string;
+  changes: string[];
+}
+
+export function hardenWorkflowYaml(content: string): HardenWorkflowResult {
+  const changes: string[] = [];
+  const additions: string[] = [];
+
+  if (!/^\s*permissions\s*:/m.test(content)) {
+    additions.push("permissions:\n  contents: read");
+    changes.push("Added least-privilege top-level permissions: { contents: read }.");
+  }
+
+  if (!/^\s*concurrency\s*:/m.test(content)) {
+    additions.push("concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true");
+    changes.push("Added concurrency group with cancel-in-progress: true.");
+  }
+
+  if (additions.length === 0) {
+    return { hardened: content, changes };
+  }
+
+  const jobsMatch = content.match(/^jobs\s*:/m);
+  if (jobsMatch && jobsMatch.index !== undefined) {
+    const before = content.slice(0, jobsMatch.index).trimEnd();
+    const after = content.slice(jobsMatch.index);
+    return {
+      hardened: `${before}\n\n${additions.join("\n\n")}\n\n${after}`,
+      changes,
+    };
+  }
+  return {
+    hardened: `${additions.join("\n\n")}\n\n${content}`,
+    changes,
+  };
+}
+
 export function buildDemoReport(): GhaReport {
   const demoYaml = `name: PR Review
 on:

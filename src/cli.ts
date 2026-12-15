@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { auditPath, buildDemoReport } from "./auditor.js";
+import { auditPath, buildDemoReport, hardenWorkflowYaml } from "./auditor.js";
 import { filterReportWithBaseline, loadBaseline, loadConfig, saveBaseline } from "./baseline.js";
 import { formatHtml, formatMarkdown, formatSarif, formatTable } from "./reporter.js";
 
 function printHelp(): void {
   console.log(`
-ghalint v0.3.0 — Zero-dependency GitHub Actions workflow security auditor
+ghalint v0.6.0 — Zero-dependency GitHub Actions workflow security auditor
 
 Usage:
   ghalint [path] [options]
 
 Options:
+  --harden <workflow.yml> Auto-harden workflow YAML (least-privilege permissions + concurrency cancel-in-progress)
   --format <fmt>          Output format: table | json | markdown | html | sarif (default: table)
   --out <file>            Write report to file
   --config <file>         Path to .ghalintrc.json config file
@@ -42,6 +43,7 @@ function main(): void {
   let failOnHigh = false;
   let failOnAny = false;
   let demo = false;
+  let hardenPath: string | undefined;
   const ignoreRules: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -49,6 +51,7 @@ function main(): void {
     if (a === "--fail-on-high") failOnHigh = true;
     else if (a === "--fail-on-any") failOnAny = true;
     else if (a === "--demo") demo = true;
+    else if (a === "--harden" && args[i + 1]) hardenPath = args[++i];
     else if (a === "--config" && args[i + 1]) configPath = args[++i];
     else if (a === "--save-baseline" && args[i + 1]) saveBaselinePath = args[++i];
     else if (a === "--baseline" && args[i + 1]) baselinePath = args[++i];
@@ -63,6 +66,17 @@ function main(): void {
       }
     } else if (a === "--out" && args[i + 1]) outFile = args[++i];
     else if (!a.startsWith("-")) target = a;
+  }
+
+  if (hardenPath) {
+    const res = hardenWorkflowYaml(fs.readFileSync(path.resolve(hardenPath), "utf8"));
+    if (outFile) {
+      fs.writeFileSync(path.resolve(outFile), res.hardened, "utf8");
+      console.log(`Hardened workflow written to ${outFile} (${res.changes.length} change(s))`);
+    } else {
+      process.stdout.write(res.hardened);
+    }
+    return;
   }
 
   let report = demo ? buildDemoReport() : (() => {
